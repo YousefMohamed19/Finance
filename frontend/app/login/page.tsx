@@ -3,6 +3,7 @@
 import { FormEvent, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, ApiError, setSession } from '@/lib/api';
+import Icon from '@/components/Icon';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -36,9 +37,15 @@ export default function LoginPage() {
 
   return (
     <div className="center">
-      <form className="card narrow" onSubmit={submit}>
-        <h1>🫙 Finanse</h1>
-        <p className="muted">Every pound split into 7 jars.</p>
+      <form className="auth" onSubmit={submit}>
+        <div className="brand">
+          <span className="brand-mark"><Icon name="jar" /></span>
+          <span className="brand-name">Finanse</span>
+        </div>
+        <div>
+          <h1>{mode === 'login' ? 'Sign in' : 'Create your account'}</h1>
+          <p className="muted" style={{ marginTop: 6 }}>Every pound you earn, split into 7 jars. Log spending in one line.</p>
+        </div>
         <label>
           Email
           <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -61,7 +68,7 @@ export default function LoginPage() {
           </label>
         )}
         {error && <p className="error">{error}</p>}
-        <button className="primary" disabled={busy}>{mode === 'login' ? 'Sign in' : 'Create account'}</button>
+        <button className="primary block" disabled={busy}>{mode === 'login' ? 'Sign in' : 'Create account'}</button>
         <button type="button" className="link" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>
           {mode === 'login' ? 'New here? Create an account' : 'Have an account? Sign in'}
         </button>

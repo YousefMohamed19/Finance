@@ -74,25 +74,34 @@ export default function GoalsPage() {
 
   const jarLabel = (id: string) => {
     const j = jars.find((x) => x._id === id);
-    return j ? `${j.icon} ${j.name}` : '';
+    return j ? j.name : '';
   };
 
   return (
     <>
-      <h1>Goals</h1>
+      <header className="title-row">
+        <div>
+          <h1>Goals</h1>
+          <p className="sub">Targets inside a jar, with the month you will reach them at your current pace</p>
+        </div>
+      </header>
       <ul className="list">
         {goals.data?.map((g) => (
-          <li key={g._id} className="card stack">
+          <li key={g._id} className="panel stack">
             <div className="row between">
-              <b>{g.name}</b>
+              <h3 dir="auto">{g.name}</h3>
               <span className="muted small">{jarLabel(g.jar)}</span>
             </div>
             <div className="bar"><div style={{ width: `${Math.round(g.progress * 100)}%` }} /></div>
             <div className="row between small">
               <span>{fmt(g.saved, me.currency)} of {fmt(g.targetAmount, me.currency)} ({Math.round(g.progress * 100)}%)</span>
               <span className={g.onTrack === false ? 'error' : 'muted'}>
-                {g.remaining <= 0 ? 'Reached 🎉' : g.estimatedDate ? `≈ ${g.estimatedDate}` : 'Jar not growing'}
-                {g.targetDate && ` · target ${g.targetDate.slice(0, 7)}`}
+                {g.remaining <= 0
+                  ? 'Reached'
+                  : g.estimatedDate
+                    ? `${g.onTrack === false ? 'Behind: ' : ''}reached about ${g.estimatedDate}`
+                    : 'The jar is not growing'}
+                {g.targetDate && g.remaining > 0 && ` · target ${g.targetDate.slice(0, 7)}`}
               </span>
             </div>
             <div className="row between">
@@ -101,39 +110,47 @@ export default function GoalsPage() {
             </div>
           </li>
         ))}
-        {goals.data?.length === 0 && <p className="muted">No goals yet. Try “Car – 300,000 by 2028”.</p>}
+        {goals.data?.length === 0 && <p className="empty">No goals yet. Try “Car, 300,000 by 2028” in Big Purchases.</p>}
       </ul>
 
-      <form className="card stack" onSubmit={add}>
+      <div className="grid-main">
+      <form className="panel stack" onSubmit={add}>
         <h3>New goal</h3>
         <input placeholder="Name (e.g. Car)" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <div className="grid2">
           <select value={form.jar} onChange={(e) => setForm({ ...form, jar: e.target.value })}>
-            <option value="">Jar: 🚗 Big Purchases</option>
-            {jars.map((j) => <option key={j._id} value={j._id}>{j.icon} {j.name}</option>)}
+            <option value="">Big Purchases</option>
+            {jars.map((j) => <option key={j._id} value={j._id}>{j.name}</option>)}
           </select>
           <input inputMode="decimal" placeholder="Target amount" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
         </div>
         <label>Target date (optional)<input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></label>
-        <button className="primary">Add goal</button>
+        <div><button className="primary">Add goal</button></div>
       </form>
 
-      <form className="card stack" onSubmit={runWhatIf}>
-        <h3>What if…</h3>
-        <div className="row wrap">
-          I move
-          <input className="pct" inputMode="decimal" value={wi.percent} onChange={(e) => setWi({ ...wi, percent: e.target.value })} />% from
+      <form className="panel stack" onSubmit={runWhatIf}>
+        <h3>What if I change the split?</h3>
+        <div className="grid3">
+          <label>
+            Move (%)
+            <input inputMode="decimal" value={wi.percent} onChange={(e) => setWi({ ...wi, percent: e.target.value })} />
+          </label>
+          <label>
+            From
           <select value={wi.from} onChange={(e) => setWi({ ...wi, from: e.target.value })}>
-            <option value="">🎉 Fun</option>
-            {jars.map((j) => <option key={j._id} value={j._id}>{j.icon} {j.name}</option>)}
+            <option value="">Fun</option>
+            {jars.map((j) => <option key={j._id} value={j._id}>{j.name}</option>)}
           </select>
-          to
+          </label>
+          <label>
+            To
           <select value={wi.to} onChange={(e) => setWi({ ...wi, to: e.target.value })}>
-            <option value="">🚀 Future Project</option>
-            {jars.map((j) => <option key={j._id} value={j._id}>{j.icon} {j.name}</option>)}
+            <option value="">Future Project</option>
+            {jars.map((j) => <option key={j._id} value={j._id}>{j.name}</option>)}
           </select>
+          </label>
         </div>
-        <button className="ghost">Calculate</button>
+        <div><button className="secondary">Calculate</button></div>
         {whatIf && (
           <div className="stack">
             <p className="muted small">That moves about {fmt(whatIf.monthlyShift, me.currency)} a month from {whatIf.from} to {whatIf.to}.</p>
@@ -146,6 +163,7 @@ export default function GoalsPage() {
           </div>
         )}
       </form>
+      </div>
       {error && <p className="error">{error}</p>}
     </>
   );

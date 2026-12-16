@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/useApi';
 import { fmt } from '@/lib/money';
@@ -34,8 +34,12 @@ interface ByPayment {
   sharePct: number;
 }
 
-const COLORS = ['#0f766e', '#2563eb', '#d97706', '#7c3aed', '#db2777', '#059669', '#64748b', '#dc2626'];
-const TREND = { growing: '📈', shrinking: '📉', steady: '➖', new: '🆕', stopped: '⚠️' };
+// One data hue (the main series) and one grey (the comparison), as in the rest of the app.
+const DATA = '#1d5fbf';
+const GREY = '#a3a8b0';
+const TREND: Record<Source['trend'], string> = { growing: 'Growing', shrinking: 'Shrinking', steady: 'Steady', new: 'New', stopped: 'Stopped' };
+const axis = { fontSize: 12, fill: '#6b6b6b' };
+const compact = (v: number) => (Math.abs(v) >= 1000 ? `${Math.round(v / 100) / 10}k` : String(v));
 
 function thisMonth() {
   const d = new Date();
@@ -49,110 +53,173 @@ export default function InsightsPage() {
   const summary = useApi<Summary>(`/insights/monthly?month=${month}`);
   const byPayment = useApi<ByPayment[]>(`/insights/spending-by-payment-method?month=${month}`);
   const major = (v: number) => Math.round(v / 100);
+  const [saved, setSaved] = useState(false);
 
-  const sources = income.data?.sources.slice(0, 7) ?? [];
   const incomeRows = income.data?.months.map((m) => ({
-    month: m.slice(2),
-    ...Object.fromEntries(sources.map((s) => [s.name, major(s.byMonth[m] ?? 0)])),
+    month: new Date(`${m}-01T12:00:00`).toLocaleDateString('en-GB', { month: 'short' }),
+    Income: major(income.data!.sources.reduce((t, s) => t + (s.byMonth[m] ?? 0), 0)),
   }));
-  const jarRows = summary.data?.jars.map((j) => ({ name: `${j.icon} ${j.name}`, Added: major(j.inflow), Spent: major(j.spent) }));
+  const jarRows = summary.data?.jars.map((j) => ({ name: j.name, Added: major(j.inflow), Spent: major(j.spent) }));
+  const yearTotal = income.data?.sources.reduce((t, s) => t + s.total, 0) ?? 0;
 
   async function saveReport() {
     await api(`/insights/reports?month=${month}`, { method: 'POST' });
-    alert('Report saved');
+    setSaved(true);
   }
 
   return (
     <>
-      <h1>Insights</h1>
-
-      <section className="card stack">
-        <h3>Where your money comes from</h3>
-        <div className="chart">
-          <ResponsiveContainer width="100%" height={240}>
-            <BarChart data={incomeRows}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="month" fontSize={11} />
-              <YAxis fontSize={11} width={48} />
-              <Tooltip />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              {sources.map((s, i) => <Bar key={s.name} dataKey={s.name} stackId="a" fill={COLORS[i % COLORS.length]} />)}
-            </BarChart>
-          </ResponsiveContainer>
+      <header className="title-row">
+        <div>
+          <h1>Insights</h1>
+          <p className="sub">Where money comes from, where it goes, and how you pay</p>
         </div>
-        <ul className="plain">
-          {income.data?.sources.map((s) => (
-            <li key={s.name} className="row between small">
-              <span>{TREND[s.trend]} {s.name}</span>
-              <span>{fmt(s.total, me.currency)}{s.changePct !== null && <span className="muted"> ({s.changePct > 0 ? '+' : ''}{s.changePct}%)</span>}</span>
-            </li>
-          ))}
-        </ul>
+        <div className="title-actions">
+          <input aria-label="Month" type="month" value={month} onChange={(e) => { setMonth(e.target.value); setSaved(false); }} style={{ width: 'auto' }} />
+        </div>
+      </header>
+
+      <section className="panel" aria-labelledby="month-h">
+        <div className="panel-head">
+          <h3 id="month-h">{new Date(`${month}-01T12:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</h3>
+          <button className="link small" onClick={saveReport} disabled={saved}>{saved ? 'Saved as a report' : 'Save as a report'}</button>
+        </div>
+        {summary.data && (
+          <div className="kpis" style={{ '--n': 3 } as React.CSSProperties}>
+            <div>
+              <div className="kpi-label">Came in</div>
+              <div className="kpi-value">{fmt(summary.data.totalIncome, me.currency)}</div>
+            </div>
+            <div>
+              <div className="kpi-label">Went out</div>
+              <div className="kpi-value">{fmt(summary.data.totalSpent, me.currency)}</div>
+            </div>
+            <div>
+              <div className="kpi-label">Kept</div>
+              <div className={`kpi-value ${summary.data.totalIncome - summary.data.totalSpent < 0 ? 'negative-figure' : ''}`}>
+                {fmt(summary.data.totalIncome - summary.data.totalSpent, me.currency)}
+              </div>
+            </div>
+          </div>
+        )}
+        {!!summary.data?.lines.length && (
+          <ul className="plain lines" style={{ marginTop: 20 }}>
+            {summary.data.lines.map((l, i) => <li key={i} dir="auto">{l.replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u, '')}</li>)}
+          </ul>
+        )}
       </section>
 
-      <section className="card stack">
-        <div className="row between">
-          <h3>Monthly summary</h3>
-          <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
-        </div>
-        <ul className="plain lines">{summary.data?.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
-        <div className="chart">
-          <ResponsiveContainer width="100%" height={260}>
-            <BarChart data={jarRows} layout="vertical" margin={{ left: 20 }}>
-              <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-              <XAxis type="number" fontSize={11} />
-              <YAxis type="category" dataKey="name" fontSize={11} width={110} />
-              <Tooltip />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Bar dataKey="Added" fill="#0f766e" />
-              <Bar dataKey="Spent" fill="#dc2626" />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-        {!!summary.data?.destinations.length && (
-          <>
-            <h4>Where it went</h4>
-            <ul className="plain">
-              {summary.data.destinations.map((d) => (
-                <li key={d.name} className="row between small">
-                  <span>{d.name} <span className="muted">×{d.count}</span></span>
-                  <span>{fmt(d.total, me.currency)}</span>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-        {!!summary.data?.subscriptions.length && (
-          <>
-            <h4>Subscriptions</h4>
-            <ul className="plain">
-              {summary.data.subscriptions.map((s) => (
-                <li key={s.id} className="row between small">
-                  <span>{s.review ? '⚠️ ' : ''}{s.name} <span className="muted">({s.jar})</span></span>
-                  <span>{fmt(s.monthlyCost, me.currency)}/mo · {fmt(s.yearlyCost, me.currency)}/yr</span>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-        {!!byPayment.data?.length && (
-          <>
-            <h4>How you paid</h4>
-            <ul className="plain">
+      <div className="grid-main">
+        <section className="panel" aria-labelledby="jars-h">
+          <div className="panel-head">
+            <h3 id="jars-h">Each jar this month</h3>
+            <span className="row small muted" style={{ gap: 12 }}>
+              <span className="row" style={{ gap: 6 }}><i style={{ width: 8, height: 8, background: GREY, borderRadius: 2, display: 'inline-block' }} />Added</span>
+              <span className="row" style={{ gap: 6 }}><i style={{ width: 8, height: 8, background: DATA, borderRadius: 2, display: 'inline-block' }} />Spent</span>
+            </span>
+          </div>
+          <div className="chart">
+            <ResponsiveContainer width="100%" height={300}>
+              <BarChart data={jarRows} layout="vertical" margin={{ left: 8, right: 8 }} barGap={2}>
+                <CartesianGrid horizontal={false} stroke="#e5e5e5" strokeDasharray="2 4" />
+                <XAxis type="number" tick={axis} axisLine={false} tickLine={false} tickFormatter={compact} />
+                <YAxis type="category" dataKey="name" tick={axis} width={110} axisLine={false} tickLine={false} />
+                <Tooltip cursor={{ fill: 'rgba(0,0,0,0.04)' }} formatter={(v: number) => `${v.toLocaleString()} ${me.currency}`} />
+                <Bar dataKey="Added" fill={GREY} barSize={8} radius={[0, 2, 2, 0]} />
+                <Bar dataKey="Spent" fill={DATA} barSize={8} radius={[0, 2, 2, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+
+        <section className="panel" aria-labelledby="pay-h">
+          <div className="panel-head">
+            <h3 id="pay-h">How you paid</h3>
+            <span className="sub">{summary.data ? fmt(summary.data.totalSpent, me.currency) : ''}</span>
+          </div>
+          {byPayment.data?.length ? (
+            <ul className="plain" style={{ gap: 14 }}>
               {byPayment.data.map((p) => (
-                <li key={p.key} className="stack small" style={{ gap: 4 }}>
+                <li key={p.key} className="stack" style={{ gap: 6 }}>
                   <div className="row between">
-                    <span>{p.key === 'unknown' ? '❔ Not set' : p.label} <span className="muted">×{p.count}</span></span>
-                    <span>{fmt(p.total, me.currency)} <span className="muted">({p.sharePct}%)</span></span>
+                    <span>{p.key === 'unknown' ? 'Not set' : p.label} <span className="muted small">· {p.count}</span></span>
+                    <span className="num">{fmt(p.total, me.currency)} <span className="muted small">{p.sharePct}%</span></span>
                   </div>
-                  <div className="bar"><div style={{ width: `${p.sharePct}%` }} /></div>
+                  <div className="bar"><div style={{ width: `${p.sharePct}%`, background: p.key === 'unknown' ? GREY : undefined }} /></div>
                 </li>
               ))}
             </ul>
-          </>
-        )}
-        <button className="ghost small" onClick={saveReport}>Save this month as a report</button>
+          ) : (
+            <p className="empty small">No spending this month yet. Card, cash, InstaPay and wallet totals appear here.</p>
+          )}
+          <h3 style={{ marginTop: 28, marginBottom: 8 }}>Where it went</h3>
+          {summary.data?.destinations.length ? (
+            <div>
+              {summary.data.destinations.slice(0, 6).map((d) => (
+                <div key={d.name} className="kv">
+                  <span dir="auto">{d.name} <span className="muted small">· {d.count}</span></span>
+                  <span>{fmt(d.total, me.currency)}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="empty small">Shops, apps and people you paid this month appear here.</p>
+          )}
+        </section>
+      </div>
+
+      <section className="panel" aria-labelledby="income-h">
+        <div className="panel-head">
+          <h3 id="income-h">Income, last 12 months</h3>
+          <span className="sub">{fmt(yearTotal, me.currency)} in total</span>
+        </div>
+        <div className="grid-main">
+          <div className="chart">
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={incomeRows} margin={{ left: 0, right: 8, top: 8 }}>
+                <CartesianGrid vertical={false} stroke="#e5e5e5" strokeDasharray="2 4" />
+                <XAxis dataKey="month" tick={axis} axisLine={false} tickLine={false} interval="preserveStartEnd" />
+                <YAxis tick={axis} width={44} axisLine={false} tickLine={false} tickFormatter={compact} />
+                <Tooltip cursor={{ fill: 'rgba(0,0,0,0.04)' }} formatter={(v: number) => `${v.toLocaleString()} ${me.currency}`} />
+                <Bar dataKey="Income" fill={DATA} radius={[2, 2, 0, 0]} maxBarSize={28} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <div>
+            <h4 style={{ marginBottom: 4 }}>By source</h4>
+            {income.data?.sources.length ? (
+              income.data.sources.slice(0, 6).map((s) => (
+                <div key={s.name} className="kv">
+                  <span dir="auto">
+                    {s.name}
+                    <span className={`small ${s.trend === 'shrinking' || s.trend === 'stopped' ? 'negative-figure' : 'muted'}`}>
+                      {' '}· {TREND[s.trend]}{s.changePct !== null ? ` ${s.changePct > 0 ? '+' : ''}${s.changePct}% vs the 3 months before` : ''}
+                    </span>
+                  </span>
+                  <span>{fmt(s.total, me.currency)}</span>
+                </div>
+              ))
+            ) : (
+              <p className="empty small">Salary, freelance clients and side projects appear here once income is logged.</p>
+            )}
+          </div>
+        </div>
       </section>
+
+      {!!summary.data?.subscriptions.length && (
+        <section className="panel" aria-labelledby="subs-h">
+          <div className="panel-head">
+            <h3 id="subs-h">Subscriptions</h3>
+            <span className="sub">{fmt(summary.data.subscriptions.reduce((t, x) => t + x.yearlyCost, 0), me.currency)} a year</span>
+          </div>
+          {summary.data.subscriptions.map((x) => (
+            <div key={x.id} className="kv">
+              <span>{x.name} <span className="muted small">· {x.jar}</span> {x.review && <span className="pill warning">Review</span>}</span>
+              <span>{fmt(x.monthlyCost, me.currency)} / month</span>
+            </div>
+          ))}
+        </section>
+      )}
     </>
   );
 }

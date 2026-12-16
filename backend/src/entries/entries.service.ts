@@ -161,19 +161,28 @@ export class EntriesService {
     if (draft.currency && draft.currency !== 'EGP' && overrides.amount === undefined) {
       throw new BadRequestException(`The bank reported ${draft.currency}. Enter the amount in EGP before confirming.`);
     }
-    const transaction = await this.save(
-      userId,
-      {
-        type: overrides.type ?? draft.type,
-        amount: overrides.amount ?? draft.amount ?? null,
-        jarKey: overrides.jarKey ?? draft.jarKey ?? null,
-        counterparty: overrides.counterparty ?? draft.counterparty ?? null,
-        date: overrides.date ?? draft.date,
-        note: draft.raw,
-        payment: overrides.payment !== undefined ? overrides.payment : ((draft.toObject().payment as PaymentInfo | null) ?? null),
-      },
-      'draft',
-    );
+    // Claim the draft atomically so a double tap (app or Telegram button) cannot save it twice.
+    const claimed = await this.drafts.updateOne({ _id: draft._id, status: 'pending' }, { status: 'confirming' });
+    if (claimed.modifiedCount !== 1) throw new NotFoundException('Draft not found');
+    let transaction;
+    try {
+      transaction = await this.save(
+        userId,
+        {
+          type: overrides.type ?? draft.type,
+          amount: overrides.amount ?? draft.amount ?? null,
+          jarKey: overrides.jarKey ?? draft.jarKey ?? null,
+          counterparty: overrides.counterparty ?? draft.counterparty ?? null,
+          date: overrides.date ?? draft.date,
+          note: draft.raw,
+          payment: overrides.payment !== undefined ? overrides.payment : ((draft.toObject().payment as PaymentInfo | null) ?? null),
+        },
+        'draft',
+      );
+    } catch (e) {
+      await this.drafts.updateOne({ _id: draft._id, status: 'confirming' }, { status: 'pending' });
+      throw e;
+    }
     draft.status = 'confirmed';
     draft.transaction = new Types.ObjectId(String(transaction._id));
     await draft.save();

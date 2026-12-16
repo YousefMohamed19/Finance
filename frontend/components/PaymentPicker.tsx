@@ -37,13 +37,13 @@ export default function PaymentPicker({
           <optgroup label="Your cards">
             {cards.map((c) => (
               <option key={c.last4} value={`card:${c.last4}`}>
-                💳 {c.label || [c.bank, NETWORKS.find((n) => n.value === c.network)?.label, c.cardKind].filter(Boolean).join(' ') || 'Card'} •{c.last4}
+                {c.label || [c.bank, NETWORKS.find((n) => n.value === c.network)?.label, c.cardKind].filter(Boolean).join(' ') || 'Card'} •{c.last4}
               </option>
             ))}
           </optgroup>
         )}
         {METHODS.map((m) => (
-          <option key={m.value} value={m.value}>{m.icon} {m.label}{m.value === 'card' && cards.length ? ' (other)' : ''}</option>
+          <option key={m.value} value={m.value}>{m.label}{m.value === 'card' && cards.length ? ' (other)' : ''}</option>
         ))}
       </select>
       {p.method === 'card' && choice === 'card' && (

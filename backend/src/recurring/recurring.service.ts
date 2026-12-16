@@ -126,6 +126,8 @@ export class RecurringService {
       if (rule.type === 'income') await this.txs.createIncome(userId, base, meta);
       else await this.txs.createExpense(userId, { ...base, jar: String(rule.jar) }, meta);
       rule.nextDate = advance(rule.nextDate, rule.interval, rule.anchorDay);
+      // Save after every booking: if a later one fails, the next run must not book this one again.
+      await rule.save();
     }
     const remindFrom = new Date(rule.nextDate.getTime() - rule.remindDaysBefore * 86400000);
     const alreadyReminded = rule.lastRemindedFor && rule.lastRemindedFor.getTime() === rule.nextDate.getTime();

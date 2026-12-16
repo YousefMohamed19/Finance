@@ -19,6 +19,9 @@ interface Rule {
   active: boolean;
 }
 
+const PER_MONTH = { weekly: 52 / 12, monthly: 1, yearly: 1 / 12 } as const;
+const UNIT = { weekly: 'week', monthly: 'month', yearly: 'year' } as const;
+
 export default function RecurringPage() {
   const { me } = useSession();
   const rules = useApi<Rule[]>('/recurring');
@@ -67,32 +70,50 @@ export default function RecurringPage() {
 
   const jarLabel = (id?: string) => {
     const j = jars.find((x) => x._id === id);
-    return j ? `${j.icon} ${j.name}` : 'split across jars';
+    return j ? j.name : 'Split across jars';
   };
 
   return (
     <>
-      <h1>Subscriptions & recurring</h1>
-      <p className="muted">These are logged automatically on their date. You get a reminder before each renewal.</p>
-      <ul className="list">
-        {rules.data?.map((r) => (
-          <li key={r._id} className={`card ${r.active ? '' : 'faded'}`}>
-            <div className="row between">
-              <b>{r.name}</b>
-              <span className={r.type === 'income' ? 'amount in' : 'amount out'}>{fmt(r.amount, me.currency)} / {r.interval.replace('ly', '')}</span>
-            </div>
-            <div className="row between small">
-              <span className="muted">{jarLabel(r.jar)} · next {r.nextDate.slice(0, 10)}</span>
-              <span>
-                <button className="link small" onClick={() => toggle(r)}>{r.active ? 'Pause' : 'Resume'}</button>{' '}
-                <button className="link small" onClick={() => remove(r)}>Delete</button>
-              </span>
-            </div>
-          </li>
-        ))}
-      </ul>
-      <form className="card stack" onSubmit={add}>
-        <h3>Add recurring item</h3>
+      <header className="title-row">
+        <div>
+          <h1>Subscriptions</h1>
+          <p className="sub">
+            Logged by themselves on their date, with a reminder before each renewal
+            {rules.data?.length
+              ? ` · ${fmt(rules.data.filter((r) => r.active && r.type === 'expense').reduce((t, r) => t + r.amount * PER_MONTH[r.interval], 0), me.currency)} a month`
+              : ''}
+          </p>
+        </div>
+      </header>
+      <section className="panel flush" aria-label="Recurring items">
+        <ul className="rows">
+          {rules.data?.map((r) => (
+            <li key={r._id} className={r.active ? '' : 'faded'}>
+              <div className="ledger-row" style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}>
+                <span style={{ minWidth: 0 }}>
+                  <span className="row-title" style={{ display: 'block' }} dir="auto">{r.name}{!r.active && <span className="pill" style={{ marginLeft: 8 }}>Paused</span>}</span>
+                  <span className="row-sub" style={{ display: 'block' }}>
+                    {jarLabel(r.jar)} · next {new Date(r.nextDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+                  </span>
+                </span>
+                <span className="row-figure">
+                  <span className={`amount ${r.type === 'income' ? 'in' : 'out'}`} style={{ display: 'block' }}>
+                    {r.type === 'income' ? '+' : ''}{fmt(r.amount, me.currency)} <span className="muted small">/ {UNIT[r.interval]}</span>
+                  </span>
+                  <span className="row-actions">
+                    <button className="link small" onClick={() => toggle(r)}>{r.active ? 'Pause' : 'Resume'}</button>
+                    <button className="link small danger" onClick={() => remove(r)}>Delete</button>
+                  </span>
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+        {rules.data?.length === 0 && <p className="empty" style={{ margin: 20 }}>Nothing recurring yet. Add Netflix, the gym, rent or your salary below.</p>}
+      </section>
+      <form className="panel stack" onSubmit={add}>
+        <h3>Add a recurring item</h3>
         <div className="grid2">
           <input placeholder="Name (Netflix, Gym, Rent, Salary…)" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <input inputMode="decimal" placeholder="Amount" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
@@ -109,8 +130,8 @@ export default function RecurringPage() {
           </select>
           {form.type === 'expense' && (
             <select value={form.jar} onChange={(e) => setForm({ ...form, jar: e.target.value })}>
-              <option value="">🎉 Fun</option>
-              {jars.map((j) => <option key={j._id} value={j._id}>{j.icon} {j.name}</option>)}
+              <option value="">Fun</option>
+              {jars.map((j) => <option key={j._id} value={j._id}>{j.name}</option>)}
             </select>
           )}
         </div>
@@ -119,7 +140,7 @@ export default function RecurringPage() {
           <label>Remind days before<input type="number" min={0} max={30} value={form.remind} onChange={(e) => setForm({ ...form, remind: e.target.value })} /></label>
         </div>
         {error && <p className="error">{error}</p>}
-        <button className="primary">Add</button>
+        <div><button className="primary">Add</button></div>
       </form>
     </>
   );

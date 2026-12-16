@@ -8,6 +8,8 @@ import { PaymentCard, PaymentCardSchema } from './payment.schema';
 export class RefreshToken {
   @Prop({ required: true }) hash: string;
   @Prop({ required: true }) expiresAt: Date;
+  /** Set when the token was exchanged; it then stays valid for a short grace period only. */
+  @Prop() rotatedAt?: Date;
 }
 
 @Schema(schemaOptions)

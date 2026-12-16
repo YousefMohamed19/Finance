@@ -13,6 +13,7 @@ import { LoginDto, RegisterDto, SettingsDto } from './auth.dto';
 
 const ACCESS_TTL = '15m';
 const REFRESH_TTL_DAYS = 30;
+const REFRESH_GRACE_MS = 30_000;
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 @Injectable()
@@ -36,12 +37,18 @@ export class AuthService {
   async register(dto: RegisterDto) {
     if (await this.users.exists({ email: dto.email.toLowerCase() })) throw new ConflictException('Email already registered');
     if (dto.timezone && !this.isValidTimezone(dto.timezone)) throw new BadRequestException('Unknown timezone');
-    const user = await this.users.create({
-      email: dto.email,
-      passwordHash: await bcrypt.hash(dto.password, 12),
-      timezone: dto.timezone ?? 'Africa/Cairo',
-      currency: dto.currency?.toUpperCase() ?? 'EGP',
-    });
+    const user = await this.users
+      .create({
+        email: dto.email,
+        passwordHash: await bcrypt.hash(dto.password, 12),
+        timezone: dto.timezone ?? 'Africa/Cairo',
+        currency: dto.currency?.toUpperCase() ?? 'EGP',
+      })
+      .catch((e: { code?: number }) => {
+        // Two sign-ups with the same email at the same moment: the unique index decides.
+        if (e?.code === 11000) throw new ConflictException('Email already registered');
+        throw e;
+      });
     await this.jars.createDefaults(String(user._id));
     await this.audit.log(String(user._id), 'user.register', 'User', user._id);
     return this.issueTokens(user);
@@ -73,12 +80,28 @@ export class AuthService {
 
   /** Refresh tokens are single-use: each refresh rotates it. Reusing an old one revokes every session. */
   async refresh(refreshToken: string) {
+    // Two refreshes at the same moment save the same user document; the loser retries on fresh data.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.refreshOnce(refreshToken);
+      } catch (e) {
+        if ((e as Error).name !== 'VersionError' || attempt >= 2) throw e;
+      }
+    }
+  }
+
+  private async refreshOnce(refreshToken: string) {
     const userId = refreshToken.split('.')[0];
     const user = /^[0-9a-f]{24}$/.test(userId) ? await this.users.findById(userId) : null;
     if (!user) throw new UnauthorizedException();
     const hash = sha256(refreshToken);
     const match = user.refreshTokens.find((t) => t.hash === hash);
-    if (!match || match.expiresAt.getTime() < Date.now()) {
+    // Two tabs (or the PWA and the browser) can refresh with the same token at the same moment. A token
+    // rotated in the last 30 seconds still works once more instead of looking like theft.
+    if (match?.rotatedAt && Date.now() - match.rotatedAt.getTime() < REFRESH_GRACE_MS) {
+      return this.issueTokens(user); // the old token simply expires at the end of its grace period
+    }
+    if (!match || match.rotatedAt || match.expiresAt.getTime() < Date.now()) {
       if (!match) {
         user.refreshTokens = [];
         await user.save();
@@ -86,7 +109,8 @@ export class AuthService {
       }
       throw new UnauthorizedException();
     }
-    user.refreshTokens = user.refreshTokens.filter((t) => t.hash !== hash);
+    match.rotatedAt = new Date();
+    match.expiresAt = new Date(Date.now() + REFRESH_GRACE_MS);
     return this.issueTokens(user);
   }
 

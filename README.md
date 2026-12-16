@@ -4,6 +4,10 @@ Every amount of money that comes in is split automatically into **7 jars**, and 
 
 **There are no paid AI APIs, API keys or tokens.** Quick-add parsing, drafts, insights and the monthly summary all run on rules and simple statistics on your own server. The only optional outside service is the Telegram bot, and the Telegram Bot API is free.
 
+| Jars (desktop) | Drafts from bank SMS | Phone |
+|---|---|---|
+| ![Jars](docs/screenshots/desktop-home.png) | ![Drafts](docs/screenshots/desktop-drafts.png) | ![Phone](docs/screenshots/phone-home.png) |
+
 ## Features
 
 | Area | What it does |
@@ -24,6 +28,19 @@ Every amount of money that comes in is split automatically into **7 jars**, and 
 | **Telegram bot (optional, free)** | Send `uber 85` from anywhere. Drafts get inline jar buttons. `/balance`, `/bank <sms>`, `/drafts`. |
 | **Insights** | Income by source with growing or shrinking trends, spending per jar and destination, overspent jars, subscription costs and goal pace. |
 | **Monthly report** | Generated on the 1st of each month and sent to you in the app and on Telegram. |
+
+### Bank SMS and how you paid
+
+`backend/src/domain/payment.ts` reads bank and wallet messages (English and Arabic) with rules, no AI:
+
+- **Payment method**: card (Visa / Mastercard / Meeza / Amex, credit / debit / prepaid, last 4 digits), cash, ATM withdrawal, InstaPay, mobile wallets (Vodafone Cash, Etisalat Cash, Orange Cash, WE Pay, Fawry, ValU, Telda), bank transfer, cheque; plus the channel (online, contactless, Apple Pay, Google Pay) and the bank (CIB, NBE, Banque Misr, QNB, HSBC, AAIB…).
+- **Amount and currency** (EGP, USD, EUR, SAR, AED…), money in or out, and the **balance** the bank reports.
+- **Never saved**: OTP / verification codes, declined payments, messages with no money movement. The same SMS is imported only once.
+- **Flagged for review**: ATM withdrawals (cash moved, not spent), credit-card bill payments, transfers between your own accounts, and foreign-currency charges (you enter the EGP amount).
+- **Your cards** (Settings): “ending 4421” shows as “CIB Visa Platinum”. Cards named in an SMS are learned automatically.
+- Quick add understands it too: `uber 85 cash`, `lunch 150 visa`, `rent 6000 instapay`.
+
+Three ways in: paste into quick add (detected automatically), send to the Telegram bot, or **forward automatically** from your phone to `POST /api/sms/ingest` with your personal token (Settings → Bank SMS shows the steps for an Android SMS-forwarder app and an iPhone Shortcuts automation). Insights shows spending by payment method, and Activity filters by it.
 
 ### How the quick-add parser works (no AI)
 
@@ -131,4 +148,8 @@ All routes are under `/api`, and all amounts are integers in minor units (85 EGP
 | GET / POST / DELETE | `/drafts`, `/drafts/:id/confirm`, `/drafts/:id` | Drafts inbox |
 | CRUD | `/recurring`, `/goals`, GET `/goals/what-if` | Plans |
 | GET | `/insights/income-by-source`, `/insights/spending-by-destination`, `/insights/monthly`, `/insights/reports` | Insights |
+| GET / PUT | `/payment-cards` | Your cards (last 4, network, kind, bank, nickname) |
+| POST / DELETE / GET | `/sms/token`, `/sms/status` | Personal token for automatic SMS forwarding |
+| POST | `/sms/ingest` (token auth) | Where the phone forwards bank SMS |
+| GET | `/insights/spending-by-payment-method` | Visa vs cash vs InstaPay… for a month |
 | GET | `/counterparties`, `/notifications`, `/audit` | Misc |

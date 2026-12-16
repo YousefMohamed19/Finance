@@ -20,10 +20,11 @@ export default function PinLock({ onUnlock, onSignOut }: { onUnlock: () => void;
 
   return (
     <div className="center">
-      <form className="card narrow" onSubmit={submit}>
-        <h2>🔒 Enter your PIN</h2>
+      <form className="auth" onSubmit={submit}>
+        <h1>Enter your PIN</h1>
         <input
           className="pin"
+          aria-label="PIN"
           type="password"
           inputMode="numeric"
           autoComplete="off"
@@ -33,7 +34,7 @@ export default function PinLock({ onUnlock, onSignOut }: { onUnlock: () => void;
           onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
         />
         {error && <p className="error">{error}</p>}
-        <button className="primary" disabled={pin.length < 4}>Unlock</button>
+        <button className="primary block" disabled={pin.length < 4}>Unlock</button>
         <button type="button" className="link" onClick={onSignOut}>Sign out</button>
       </form>
     </div>

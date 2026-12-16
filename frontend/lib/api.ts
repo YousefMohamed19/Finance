@@ -71,7 +71,14 @@ export async function api<T = any>(path: string, init: { method?: string; body?:
   });
   if (res.status === 401 && retry && (await refresh())) return api<T>(path, init, false);
   const text = await res.text();
-  const body = text ? JSON.parse(text) : null;
+  let body: any = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    // A proxy or server error page is HTML, not JSON: report the status instead of a parse error.
+    body = { message: res.ok ? 'Unexpected response from the server' : `Server error (${res.status})` };
+    if (res.ok) throw new ApiError(res.status, body.message, body);
+  }
   if (!res.ok) {
     const msg = Array.isArray(body?.message) ? body.message.join(', ') : body?.message ?? res.statusText;
     if (res.status === 401 && path !== '/auth/login') window.dispatchEvent(new Event('finanse:logout'));

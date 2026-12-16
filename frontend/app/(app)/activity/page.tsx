@@ -8,11 +8,12 @@ import { fmt, toMinor, today } from '@/lib/money';
 import type { Dashboard, Tx } from '@/lib/types';
 import { useSession } from '@/components/AppShell';
 import PaymentPicker from '@/components/PaymentPicker';
-import { hasPayment, METHODS, methodIcon, Payment, PaymentCard, paymentLabel } from '@/lib/payment';
+import { hasPayment, METHODS, Payment, PaymentCard, paymentLabel } from '@/lib/payment';
+import Icon from '@/components/Icon';
 
 type Kind = 'expense' | 'income' | 'transfer';
 
-function NewEntry({ kind, jars, cards, onDone }: { kind: Kind; jars: Dashboard['jars']; cards: PaymentCard[]; onDone: () => void }) {
+function NewEntry({ kind, jars, cards, onDone, onCancel }: { kind: Kind; jars: Dashboard['jars']; cards: PaymentCard[]; onDone: () => void; onCancel: () => void }) {
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(today());
   const [jar, setJar] = useState(jars.find((j) => j.key === 'me')?._id ?? jars[0]?._id ?? '');
@@ -41,7 +42,8 @@ function NewEntry({ kind, jars, cards, onDone }: { kind: Kind; jars: Dashboard['
   }
 
   return (
-    <form className="card stack" onSubmit={submit}>
+    <form className="panel stack" onSubmit={submit} aria-label={`New ${kind}`}>
+      <h3>{kind === 'expense' ? 'New expense' : kind === 'income' ? 'New income' : 'Move money between jars'}</h3>
       <div className="grid2">
         <label>Amount<input inputMode="decimal" autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
         <label>Date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
@@ -51,14 +53,14 @@ function NewEntry({ kind, jars, cards, onDone }: { kind: Kind; jars: Dashboard['
           <label>
             {kind === 'transfer' ? 'From jar' : 'Jar'}
             <select value={jar} onChange={(e) => setJar(e.target.value)}>
-              {jars.map((j) => <option key={j._id} value={j._id}>{j.icon} {j.name}</option>)}
+              {jars.map((j) => <option key={j._id} value={j._id}>{j.name}</option>)}
             </select>
           </label>
           {kind === 'transfer' && (
             <label>
               To jar
               <select value={toJar} onChange={(e) => setToJar(e.target.value)}>
-                {jars.map((j) => <option key={j._id} value={j._id}>{j.icon} {j.name}</option>)}
+                {jars.map((j) => <option key={j._id} value={j._id}>{j.name}</option>)}
               </select>
             </label>
           )}
@@ -77,23 +79,26 @@ function NewEntry({ kind, jars, cards, onDone }: { kind: Kind; jars: Dashboard['
         </label>
       )}
       <label>Note<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
-      {kind === 'income' && <p className="muted small">Income is split across your jars automatically.</p>}
+      {kind === 'income' && <p className="hint">Income is split across your 7 jars by your current split.</p>}
       {error && <p className="error">{error}</p>}
-      <button className="primary">Save {kind}</button>
+      <div className="row">
+        <button className="primary">{kind === 'transfer' ? 'Move' : `Save ${kind}`}</button>
+        <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
+      </div>
     </form>
   );
 }
 
 function Activity() {
-  const { me } = useSession();
+  const { me, reloadCounts } = useSession();
   const router = useRouter();
   const params = useSearchParams();
   const jarFilter = params.get('jar') ?? '';
   const [kind, setKind] = useState<Kind | null>((params.get('new') as Kind) ?? null);
   const [type, setType] = useState('');
   const [method, setMethod] = useState('');
-  const cards = useApi<PaymentCard[]>('/payment-cards');
   const [deleted, setDeleted] = useState(false);
+  const cards = useApi<PaymentCard[]>('/payment-cards');
   const dash = useApi<Dashboard>('/dashboard');
   const query = useMemo(() => {
     const q = new URLSearchParams({ limit: '100' });
@@ -105,91 +110,150 @@ function Activity() {
   }, [jarFilter, type, deleted, method]);
   const list = useApi<{ total: number; items: Tx[] }>(query);
   const jarById = new Map(dash.data?.jars.map((j) => [j._id, j]) ?? []);
+  const jar = jarFilter ? jarById.get(jarFilter) : undefined;
 
   async function toggleDelete(t: Tx) {
     await api(t.deletedAt ? `/transactions/${t._id}/restore` : `/transactions/${t._id}`, { method: t.deletedAt ? 'POST' : 'DELETE' });
-    await list.reload();
+    await Promise.all([list.reload(), dash.reload()]);
   }
 
-  function describe(t: Tx) {
-    if (t.type === 'transfer') return `${jarById.get(t.fromJar!)?.name} → ${jarById.get(t.toJar!)?.name}`;
-    const where = t.type === 'expense' ? jarById.get(t.jar!) : null;
-    return [
-      t.counterparty?.name,
-      where ? `${where.icon} ${where.name}` : 'split across jars',
-      hasPayment(t.payment) ? `${methodIcon(t.payment)} ${paymentLabel(t.payment, cards.data ?? [])}` : null,
-    ]
-      .filter(Boolean)
-      .join(' · ');
+  function title(t: Tx) {
+    if (t.type === 'transfer') return `${jarById.get(t.fromJar!)?.name ?? 'Jar'} → ${jarById.get(t.toJar!)?.name ?? 'Jar'}`;
+    return t.counterparty?.name ?? (t.type === 'income' ? 'Income' : 'Expense');
+  }
+
+  function sub(t: Tx) {
+    const where = t.type === 'expense' ? jarById.get(t.jar!)?.name : t.type === 'income' ? 'Split across jars' : 'Moved between jars';
+    return [where, hasPayment(t.payment) ? paymentLabel(t.payment, cards.data ?? []) : null, ORIGIN[t.origin]].filter(Boolean).join(' · ');
+  }
+
+  // A jar view shows only what touched that jar: its share of each income, not the whole income.
+  function shown(t: Tx) {
+    if (jar && t.type === 'income') return t.splits?.find((s) => s.jar === jar._id)?.amount ?? t.amount;
+    return t.amount;
+  }
+
+  // Group rows by day, newest first; each day keeps its own header.
+  const days = new Map<string, Tx[]>();
+  for (const t of list.data?.items ?? []) {
+    const d = t.date.slice(0, 10);
+    days.set(d, [...(days.get(d) ?? []), t]);
   }
 
   return (
     <>
-      <header className="row between">
-        <h1>Activity</h1>
-        {jarFilter && (
-          <button className="ghost small" onClick={() => router.replace('/activity')}>
-            {jarById.get(jarFilter)?.icon} {jarById.get(jarFilter)?.name} ✕
-          </button>
-        )}
+      <header className="title-row">
+        <div>
+          <h1>{jar ? jar.name : 'Activity'}</h1>
+          <p className="sub">
+            {jar
+              ? `${fmt(jar.balance, me.currency)} in this jar now`
+              : list.data
+                ? `${list.data.total} ${list.data.total === 1 ? 'entry' : 'entries'}${type || method ? ' match the filters' : ''}`
+                : 'Everything that came in, went out or moved'}
+          </p>
+        </div>
+        <div className="title-actions">
+          {(['expense', 'income', 'transfer'] as Kind[]).map((k) => (
+            <button key={k} className={kind === k ? 'primary small' : 'secondary small'} onClick={() => setKind(kind === k ? null : k)} aria-pressed={kind === k}>
+              {k === 'transfer' ? <Icon name="swap" /> : <Icon name="plus" />}
+              {k === 'expense' ? 'Expense' : k === 'income' ? 'Income' : 'Move'}
+            </button>
+          ))}
+        </div>
       </header>
-      <div className="row wrap">
-        {(['expense', 'income', 'transfer'] as Kind[]).map((k) => (
-          <button key={k} className={kind === k ? 'primary small' : 'ghost small'} onClick={() => setKind(kind === k ? null : k)}>
-            + {k}
-          </button>
-        ))}
-      </div>
+
       {kind && dash.data && (
         <NewEntry
           key={kind}
           kind={kind}
           jars={dash.data.jars}
           cards={cards.data ?? []}
+          onCancel={() => setKind(null)}
           onDone={() => {
             setKind(null);
             void list.reload();
             void dash.reload();
+            void reloadCounts();
           }}
         />
       )}
-      <div className="row wrap">
-        <select value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="">All types</option>
-          <option value="income">Income</option>
-          <option value="expense">Expenses</option>
-          <option value="transfer">Transfers</option>
-        </select>
-        <select value={method} onChange={(e) => setMethod(e.target.value)} aria-label="Payment method">
-          <option value="">Any payment</option>
-          {METHODS.map((m) => <option key={m.value} value={m.value}>{m.icon} {m.label}</option>)}
-          <option value="unknown">❔ Not set</option>
-        </select>
-        <label className="row inline">
-          <input type="checkbox" checked={deleted} onChange={(e) => setDeleted(e.target.checked)} /> Deleted
-        </label>
-      </div>
-      <ul className="list">
-        {list.data?.items.map((t) => (
-          <li key={t._id} className={`card tx ${t.deletedAt ? 'faded' : ''}`}>
-            <div>
-              <div className={t.type === 'income' ? 'amount in' : t.type === 'expense' ? 'amount out' : 'amount'}>
-                {t.type === 'income' ? '+' : t.type === 'expense' ? '−' : '↔'} {fmt(t.amount, me.currency)}
-              </div>
-              <div className="muted small">{describe(t)}</div>
-              {t.note && <div className="small">{t.note}</div>}
-            </div>
-            <div className="right">
-              <div className="muted small">{t.date.slice(0, 10)}</div>
-              <div className="muted small">{t.origin}</div>
-              <button className="link small" onClick={() => toggleDelete(t)}>{t.deletedAt ? 'Restore' : 'Delete'}</button>
-            </div>
-          </li>
+
+      <section className="panel flush" aria-label="Entries">
+        <div className="panel-head" style={{ flexWrap: 'wrap', paddingBottom: 8 }}>
+          <div className="row wrap" style={{ gap: 8 }}>
+            {jar && (
+              <button className="secondary small" onClick={() => router.replace('/activity')}>
+                {jar.name} <Icon name="x" />
+              </button>
+            )}
+            <select aria-label="Type" value={type} onChange={(e) => setType(e.target.value)} style={{ width: 'auto', height: 32 }}>
+              <option value="">All types</option>
+              <option value="income">Income</option>
+              <option value="expense">Expenses</option>
+              <option value="transfer">Moves</option>
+            </select>
+            <select aria-label="Paid with" value={method} onChange={(e) => setMethod(e.target.value)} style={{ width: 'auto', height: 32 }}>
+              <option value="">Any payment</option>
+              {METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+              <option value="unknown">Not set</option>
+            </select>
+          </div>
+          <label className="row small" style={{ color: 'var(--muted)' }}>
+            <input type="checkbox" checked={deleted} onChange={(e) => setDeleted(e.target.checked)} /> Deleted
+          </label>
+        </div>
+        {list.error && (
+          <p className="empty" style={{ margin: '0 20px 20px' }}>
+            Couldn’t load entries. <button className="link" onClick={list.reload}>Retry</button>
+          </p>
+        )}
+        {[...days.entries()].map(([day, items]) => (
+          <div key={day}>
+            <div className="small muted" style={{ padding: '14px 20px 4px' }}>{dayLabel(day)}</div>
+            <ul className="rows">
+              {items.map((t) => (
+                <li key={t._id} className={t.deletedAt ? 'faded' : ''}>
+                  <div className="ledger-row" style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}>
+                    <span style={{ minWidth: 0 }}>
+                      <span className="row-title" style={{ display: 'block' }} dir="auto">{title(t)}</span>
+                      <span className="row-sub" style={{ display: 'block' }}>{sub(t)}</span>
+                    </span>
+                    <span className="row-figure">
+                      <span className={`amount ${t.type === 'income' ? 'in' : t.type === 'expense' ? 'out' : ''}`} style={{ display: 'block' }}>
+                        {t.type === 'income' ? '+' : t.type === 'expense' ? '−' : ''}
+                        {fmt(shown(t), me.currency)}
+                      </span>
+                      <button className="link small" onClick={() => toggleDelete(t)}>{t.deletedAt ? 'Restore' : 'Delete'}</button>
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
         ))}
-        {list.data?.items.length === 0 && <p className="muted center-text">Nothing here yet.</p>}
-      </ul>
+        {list.data?.items.length === 0 && (
+          <p className="empty" style={{ margin: '0 20px 20px' }}>
+            {type || method || jarFilter || deleted ? 'Nothing matches these filters.' : 'Nothing logged yet. Add an expense above or type “uber 85” on the Jars screen.'}
+          </p>
+        )}
+        <div style={{ height: 8 }} />
+      </section>
     </>
   );
+}
+
+const ORIGIN: Record<string, string | null> = { manual: null, quick: null, telegram: 'Telegram', recurring: 'Recurring', bank: 'Bank SMS', sms: 'Bank SMS', draft: null };
+
+function dayLabel(iso: string) {
+  const d = new Date(`${iso}T12:00:00`);
+  const today = new Date();
+  const y = new Date();
+  y.setDate(today.getDate() - 1);
+  const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+  if (same(d, today)) return 'Today';
+  if (same(d, y)) return 'Yesterday';
+  return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
 }
 
 export default function ActivityPage() {

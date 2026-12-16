@@ -10,11 +10,28 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: 'Finanse', statusBarStyle: 'default' },
 };
 
-export const viewport: Viewport = { themeColor: '#0f766e', width: 'device-width', initialScale: 1 };
+export const viewport: Viewport = {
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#f2f4f7' },
+    { media: '(prefers-color-scheme: dark)', color: '#000000' },
+  ],
+  width: 'device-width',
+  initialScale: 1,
+};
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
+        {/* Geist for the interface; IBM Plex Sans Arabic for Arabic merchant names and notes. Falls back to system fonts offline. */}
+        {/* eslint-disable-next-line @next/next/no-page-custom-font */}
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600&display=swap"
+        />
+      </head>
       <body>
         {children}
         <SwRegister />

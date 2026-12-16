@@ -49,48 +49,66 @@ export default function JarsPage() {
     }
   }
 
-  const jarName = new Map(dash.data?.jars.map((j) => [j._id, `${j.icon} ${j.name}`]) ?? []);
+  const jarName = new Map(dash.data?.jars.map((j) => [j._id, j.name]) ?? []);
 
   return (
     <>
-      <h1>Your 7 jars</h1>
-      <p className="muted">Every income is split by these percentages. Rounding leftovers go to the jar marked ★.</p>
-      <section className="card stack">
-        {dash.data?.jars.map((j) => (
-          <div key={j._id} className="row between">
-            <span className="jar-icon">{j.icon}</span>
-            <input className="grow" value={names[j._id] ?? ''} onChange={(e) => setNames({ ...names, [j._id]: e.target.value })} />
-            {j.remainder && <span title="Receives rounding leftovers">★</span>}
-            <input
-              className="pct"
-              inputMode="decimal"
-              value={values[j._id] ?? ''}
-              onChange={(e) => setValues({ ...values, [j._id]: e.target.value })}
-            />
-            <span>%</span>
-          </div>
-        ))}
-        <div className={`row between total ${total === 10000 ? 'ok' : 'bad'}`}>
-          <b>Total</b>
-          <b>{pct(total)} {total === 10000 ? '✓' : `(${total > 10000 ? 'over' : 'under'} by ${pct(Math.abs(10000 - total))})`}</b>
+      <header className="title-row">
+        <div>
+          <h1>Split</h1>
+          <p className="sub">Every income is divided by these percentages. Changing them starts a new version; past income keeps its split.</p>
         </div>
-        <input placeholder="Why the change? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-        <button className="primary" disabled={total !== 10000} onClick={save}>Save</button>
-      </section>
+      </header>
+      <div className="grid-main">
+        <section className="panel flush" aria-labelledby="split-h">
+          <div className="panel-head">
+            <h3 id="split-h">Percentages</h3>
+            <span className={`small total ${total === 10000 ? 'ok' : 'bad'}`}>
+              {total === 10000 ? 'Adds up to 100%' : `${pct(total)}: ${total > 10000 ? 'over' : 'under'} by ${pct(Math.abs(10000 - total))}`}
+            </span>
+          </div>
+          <ul className="rows">
+            {dash.data?.jars.map((j) => (
+              <li key={j._id}>
+                <div className="ledger-row" style={{ gridTemplateColumns: 'minmax(0,1fr) auto auto' }}>
+                  <span style={{ minWidth: 0 }}>
+                    <input aria-label={`Name of ${j.name}`} value={names[j._id] ?? ''} onChange={(e) => setNames({ ...names, [j._id]: e.target.value })} />
+                    {j.remainder && <span className="hint" style={{ display: 'block', marginTop: 4 }}>Gets rounding leftovers</span>}
+                  </span>
+                  <input
+                    aria-label={`Percentage for ${j.name}`}
+                    className="pct"
+                    inputMode="decimal"
+                    value={values[j._id] ?? ''}
+                    onChange={(e) => setValues({ ...values, [j._id]: e.target.value })}
+                  />
+                  <span className="muted">%</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="stack" style={{ padding: '4px 20px 20px' }}>
+            <input aria-label="Why the change" placeholder="Why the change? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+            <div><button className="primary" disabled={total !== 10000} onClick={save}>Save split</button></div>
+          </div>
+        </section>
 
-      <h3>Split history</h3>
-      <ul className="list">
-        {history.data?.map((v) => (
-          <li key={v._id} className="card">
-            <div className="row between">
-              <b>Version {v.version}</b>
-              <span className="muted small">{new Date(v.createdAt).toLocaleDateString()}</span>
-            </div>
-            {v.note && <p className="small">{v.note}</p>}
-            <p className="muted small">{v.shares.map((s) => `${jarName.get(s.jar) ?? '?'} ${pct(s.percentBp)}`).join(' · ')}</p>
-          </li>
-        ))}
-      </ul>
+        <section className="panel" aria-labelledby="hist-h">
+          <div className="panel-head"><h3 id="hist-h">History</h3></div>
+          <ul className="plain lines">
+            {history.data?.map((v) => (
+              <li key={v._id}>
+                <div className="row between">
+                  <b>Version {v.version}</b>
+                  <span className="muted small">{new Date(v.createdAt).toLocaleDateString('en-GB')}</span>
+                </div>
+                {v.note && <p className="small" style={{ marginTop: 2 }}>{v.note}</p>}
+                <p className="muted small" style={{ marginTop: 4 }}>{v.shares.map((s) => `${jarName.get(s.jar) ?? '?'} ${pct(s.percentBp)}`).join(' · ')}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
       {toast && <Toast {...toast} onDone={() => setToast(null)} />}
     </>
   );

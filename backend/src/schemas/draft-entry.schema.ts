@@ -25,7 +25,7 @@ export class DraftEntry {
   /** Keyed hash of the raw message, so the same SMS forwarded twice is only imported once. */
   @Prop() rawHash?: string;
   @Prop({ type: String, default: 'quick' }) origin: 'quick' | 'telegram' | 'bank' | 'sms';
-  @Prop({ type: String, default: 'pending', enum: ['pending', 'confirmed', 'discarded'] }) status: string;
+  @Prop({ type: String, default: 'pending', enum: ['pending', 'confirming', 'confirmed', 'discarded'] }) status: string;
   @Prop({ type: SchemaTypes.ObjectId, ref: 'Transaction' }) transaction?: Types.ObjectId;
 }
 export type DraftEntryDocument = HydratedDocument<DraftEntry>;
