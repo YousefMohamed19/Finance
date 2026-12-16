@@ -27,6 +27,11 @@ export class InsightsController {
     return this.insights.spendingByDestination(u.userId, q.month ?? monthOf(new Date()));
   }
 
+  @Get('spending-by-payment-method')
+  byPayment(@CurrentUser() u: AuthUser, @Query() q: MonthQuery) {
+    return this.insights.spendingByPaymentMethod(u.userId, q.month ?? monthOf(new Date()));
+  }
+
   @Get('monthly')
   monthly(@CurrentUser() u: AuthUser, @Query() q: MonthQuery) {
     return this.insights.monthlySummary(u.userId, q.month ?? monthOf(new Date()));

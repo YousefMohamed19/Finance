@@ -72,4 +72,30 @@ describe('parseEntry', () => {
     const credit = parseEntry('Your account was credited with EGP 15,000.00 from ACME LTD', ctx(), { bankMessage: true });
     expect(credit).toMatchObject({ type: 'income', amount: 1500000, counterparty: 'Acme Ltd' });
   });
+
+  it('records how a quick-add entry was paid', () => {
+    expect(parseEntry('uber 85 cash', ctx())).toMatchObject({ counterparty: 'Uber', jarKey: 'transport', payment: { method: 'cash' } });
+    expect(parseEntry('lunch 150 visa', ctx())).toMatchObject({ counterparty: 'Lunch', payment: { method: 'card', network: 'visa' } });
+    expect(parseEntry('uber 85', ctx()).payment).toBeNull();
+  });
+
+  it('turns a bank SMS into a draft with merchant, payment method and balance', () => {
+    const r = parseEntry(
+      'تم خصم مبلغ 250.00 جنيه من بطاقتك رقم ****1234 لدى CARREFOUR بتاريخ 12/10/2026 الرصيد المتاح 5000.00 جنيه',
+      { ...ctx(), cards: [{ last4: '1234', network: 'visa', cardKind: 'debit', bank: 'NBE' }] },
+      { bankMessage: true },
+    );
+    expect(r).toMatchObject({ type: 'expense', amount: 25000, counterparty: 'Carrefour', jarKey: 'me', date: '2026-10-12', balance: 500000 });
+    expect(r.payment).toMatchObject({ method: 'card', network: 'visa', cardKind: 'debit', last4: '1234' });
+    expect(r.confidence).toBeLessThan(AUTO_SAVE_CONFIDENCE);
+  });
+
+  it('marks foreign-currency and ATM bank messages for review', () => {
+    const usd = parseEntry('Your Mastercard ending 7788 was charged USD 15.49 at NETFLIX.COM', ctx(), { bankMessage: true });
+    expect(usd).toMatchObject({ currency: 'USD', counterparty: 'Netflix', jarKey: 'fun' });
+    expect(usd.reasons.join(' ')).toContain('USD');
+    const atm = parseEntry('ATM cash withdrawal of EGP 2,000 from card ending 5521', ctx(), { bankMessage: true });
+    expect(atm).toMatchObject({ internalMove: 'atm_withdrawal', counterparty: 'ATM', payment: { method: 'atm' } });
+    expect(parseEntry('Your OTP is 123456 for EGP 50 purchase', ctx(), { bankMessage: true }).skip).toBe('otp');
+  });
 });

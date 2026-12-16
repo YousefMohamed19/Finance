@@ -2,6 +2,7 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import { encryptedString } from '../common/crypto';
 import { schemaOptions } from './base';
+import { PaymentCard, PaymentCardSchema } from './payment.schema';
 
 @Schema({ _id: false })
 export class RefreshToken {
@@ -29,6 +30,12 @@ export class User {
   @Prop({ index: true, sparse: true }) telegramChatIdHash?: string;
   @Prop() telegramLinkCode?: string;
   @Prop() telegramLinkExpires?: Date;
+
+  /** Cards you own: lets "ending 4421" in a bank SMS show as "CIB Visa credit". */
+  @Prop({ type: [PaymentCardSchema], default: [] }) cards: PaymentCard[];
+  /** SHA-256 of the personal token an SMS-forwarding app uses to send bank messages automatically. */
+  @Prop({ index: true, sparse: true }) smsTokenHash?: string;
+  @Prop() smsLastReceivedAt?: Date;
 }
 export type UserDocument = HydratedDocument<User>;
 export const UserSchema = SchemaFactory.createForClass(User);

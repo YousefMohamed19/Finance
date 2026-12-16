@@ -126,3 +126,6 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .tabbar a { display: flex; flex-direction: column; align-items: center; font-size: 0.72rem; color: var(--muted); padding: 4px 10px; }
 .tabbar a span { font-size: 1.25rem; }
 .tabbar a.active { color: var(--brand); font-weight: 600; }
+.nowrap { white-space: nowrap; }
+.card-row { display: grid; grid-template-columns: 90px 1fr 1fr; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.card-row > input:nth-of-type(2) { grid-column: span 2; }

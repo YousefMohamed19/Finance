@@ -7,16 +7,19 @@ import { useApi } from '@/lib/useApi';
 import { fmt, toMinor, today } from '@/lib/money';
 import type { Dashboard, Tx } from '@/lib/types';
 import { useSession } from '@/components/AppShell';
+import PaymentPicker from '@/components/PaymentPicker';
+import { hasPayment, METHODS, methodIcon, Payment, PaymentCard, paymentLabel } from '@/lib/payment';
 
 type Kind = 'expense' | 'income' | 'transfer';
 
-function NewEntry({ kind, jars, onDone }: { kind: Kind; jars: Dashboard['jars']; onDone: () => void }) {
+function NewEntry({ kind, jars, cards, onDone }: { kind: Kind; jars: Dashboard['jars']; cards: PaymentCard[]; onDone: () => void }) {
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(today());
   const [jar, setJar] = useState(jars.find((j) => j.key === 'me')?._id ?? jars[0]?._id ?? '');
   const [toJar, setToJar] = useState(jars[1]?._id ?? '');
   const [counterparty, setCounterparty] = useState('');
   const [note, setNote] = useState('');
+  const [payment, setPayment] = useState<Payment | null>(null);
   const [error, setError] = useState('');
 
   async function submit(e: FormEvent) {
@@ -29,7 +32,7 @@ function NewEntry({ kind, jars, onDone }: { kind: Kind; jars: Dashboard['jars'];
       else
         await api(`/transactions/${kind}`, {
           method: 'POST',
-          body: { ...base, ...(kind === 'expense' ? { jar } : {}), ...(counterparty ? { counterparty } : {}) },
+          body: { ...base, ...(kind === 'expense' ? { jar } : {}), ...(counterparty ? { counterparty } : {}), ...(payment ? { payment } : {}) },
         });
       onDone();
     } catch (err) {
@@ -67,6 +70,12 @@ function NewEntry({ kind, jars, onDone }: { kind: Kind; jars: Dashboard['jars'];
           <input value={counterparty} onChange={(e) => setCounterparty(e.target.value)} />
         </label>
       )}
+      {kind !== 'transfer' && (
+        <label>
+          {kind === 'income' ? 'Received via' : 'Paid with'}
+          <PaymentPicker value={payment} onChange={setPayment} cards={cards} />
+        </label>
+      )}
       <label>Note<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
       {kind === 'income' && <p className="muted small">Income is split across your jars automatically.</p>}
       {error && <p className="error">{error}</p>}
@@ -82,6 +91,8 @@ function Activity() {
   const jarFilter = params.get('jar') ?? '';
   const [kind, setKind] = useState<Kind | null>((params.get('new') as Kind) ?? null);
   const [type, setType] = useState('');
+  const [method, setMethod] = useState('');
+  const cards = useApi<PaymentCard[]>('/payment-cards');
   const [deleted, setDeleted] = useState(false);
   const dash = useApi<Dashboard>('/dashboard');
   const query = useMemo(() => {
@@ -89,8 +100,9 @@ function Activity() {
     if (jarFilter) q.set('jar', jarFilter);
     if (type) q.set('type', type);
     if (deleted) q.set('deleted', 'true');
+    if (method) q.set('paymentMethod', method);
     return `/transactions?${q}`;
-  }, [jarFilter, type, deleted]);
+  }, [jarFilter, type, deleted, method]);
   const list = useApi<{ total: number; items: Tx[] }>(query);
   const jarById = new Map(dash.data?.jars.map((j) => [j._id, j]) ?? []);
 
@@ -102,7 +114,13 @@ function Activity() {
   function describe(t: Tx) {
     if (t.type === 'transfer') return `${jarById.get(t.fromJar!)?.name} → ${jarById.get(t.toJar!)?.name}`;
     const where = t.type === 'expense' ? jarById.get(t.jar!) : null;
-    return [t.counterparty?.name, where ? `${where.icon} ${where.name}` : 'split across jars'].filter(Boolean).join(' · ');
+    return [
+      t.counterparty?.name,
+      where ? `${where.icon} ${where.name}` : 'split across jars',
+      hasPayment(t.payment) ? `${methodIcon(t.payment)} ${paymentLabel(t.payment, cards.data ?? [])}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
   }
 
   return (
@@ -127,6 +145,7 @@ function Activity() {
           key={kind}
           kind={kind}
           jars={dash.data.jars}
+          cards={cards.data ?? []}
           onDone={() => {
             setKind(null);
             void list.reload();
@@ -140,6 +159,11 @@ function Activity() {
           <option value="income">Income</option>
           <option value="expense">Expenses</option>
           <option value="transfer">Transfers</option>
+        </select>
+        <select value={method} onChange={(e) => setMethod(e.target.value)} aria-label="Payment method">
+          <option value="">Any payment</option>
+          {METHODS.map((m) => <option key={m.value} value={m.value}>{m.icon} {m.label}</option>)}
+          <option value="unknown">❔ Not set</option>
         </select>
         <label className="row inline">
           <input type="checkbox" checked={deleted} onChange={(e) => setDeleted(e.target.checked)} /> Deleted

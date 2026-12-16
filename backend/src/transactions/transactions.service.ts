@@ -6,8 +6,25 @@ import { JarsService } from '../jars/jars.service';
 import { CounterpartiesService } from '../counterparties/counterparties.service';
 import { AuditService } from '../audit/audit.service';
 import { splitAmount } from '../domain/split';
+import { hasPayment, PaymentInfo } from '../domain/payment';
 import { dateFromIso } from '../common/dates';
 import { CreateExpenseDto, CreateIncomeDto, CreateTransferDto, ListTransactionsQuery, UpdateTransactionDto } from './transactions.dto';
+
+/** Fills every payment field so stored documents have one shape. */
+export function normalizePayment(p: Partial<Record<keyof PaymentInfo, string | null>> | null | undefined): PaymentInfo | null {
+  if (!p) return null;
+  const out = {
+    method: p.method ?? null,
+    network: p.network ?? null,
+    cardKind: p.cardKind ?? null,
+    last4: p.last4 ?? null,
+    channel: p.channel ?? null,
+    bank: p.bank ?? null,
+    wallet: p.wallet ?? null,
+  } as PaymentInfo;
+  if (!out.method && (out.network || out.cardKind)) out.method = 'card';
+  return hasPayment(out) ? out : null;
+}
 
 interface CreateMeta {
   origin?: TransactionOrigin;
@@ -47,6 +64,7 @@ export class TransactionsService {
       allocationVersion: version._id,
       counterparty: cp?._id,
       note: dto.note,
+      payment: normalizePayment(dto.payment),
       origin: meta.origin ?? 'manual',
       recurringRule: meta.recurringRule,
     });
@@ -66,6 +84,7 @@ export class TransactionsService {
       jar: jar._id,
       counterparty: cp?._id,
       note: dto.note,
+      payment: normalizePayment(dto.payment),
       origin: meta.origin ?? 'manual',
       recurringRule: meta.recurringRule,
     });
@@ -112,6 +131,7 @@ export class TransactionsService {
     filter.deletedAt = q.deleted === 'true' ? { $ne: null } : null;
     if (q.type) filter.type = q.type;
     if (q.counterparty) filter.counterparty = new Types.ObjectId(q.counterparty);
+    if (q.paymentMethod) filter['payment.method'] = q.paymentMethod === 'unknown' ? null : q.paymentMethod;
     if (q.jar) {
       const jar = new Types.ObjectId(q.jar);
       filter.$or = [{ jar }, { fromJar: jar }, { toJar: jar }, { 'splits.jar': jar }];
@@ -139,6 +159,7 @@ export class TransactionsService {
     const before = tx.toObject();
     if (dto.date) tx.date = dateFromIso(dto.date.slice(0, 10));
     if (dto.note !== undefined) tx.note = dto.note;
+    if (dto.payment !== undefined) tx.payment = normalizePayment(dto.payment);
     if (dto.jar) {
       if (tx.type !== 'expense') throw new BadRequestException('Only expenses have a single jar');
       tx.jar = (await this.jars.findOne(userId, dto.jar))._id;

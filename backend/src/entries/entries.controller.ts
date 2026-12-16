@@ -1,5 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
-import { IsDateString, IsIn, IsInt, IsOptional, IsString, Length, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsDateString, IsIn, IsInt, IsOptional, IsString, Length, Min, ValidateNested } from 'class-validator';
+import { PaymentDto } from '../transactions/transactions.dto';
 import { EntriesService } from './entries.service';
 import { AuthUser, CurrentUser } from '../common/auth.decorators';
 
@@ -13,6 +15,7 @@ class ConfirmDraftDto {
   @IsOptional() @IsString() @Length(1, 40) jarKey?: string;
   @IsOptional() @IsString() @Length(1, 80) counterparty?: string;
   @IsOptional() @IsDateString() date?: string;
+  @IsOptional() @ValidateNested() @Type(() => PaymentDto) payment?: PaymentDto | null;
 }
 
 @Controller()
@@ -22,7 +25,13 @@ export class EntriesController {
   /** Preview what a line would become, without saving. */
   @Post('entries/parse')
   parse(@CurrentUser() u: AuthUser, @Body() dto: QuickAddDto) {
-    return this.entries.parse(u.userId, dto.text);
+    return this.entries.parse(u.userId, dto.text, false);
+  }
+
+  /** Preview what a bank SMS would become, without saving. */
+  @Post('entries/parse-bank')
+  parseBank(@CurrentUser() u: AuthUser, @Body() dto: QuickAddDto) {
+    return this.entries.parse(u.userId, dto.text, true);
   }
 
   /** "uber 85", "got 5000 from freelance client Ahmed"... */

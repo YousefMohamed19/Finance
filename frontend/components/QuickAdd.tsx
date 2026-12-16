@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { fmt } from '@/lib/money';
 import type { Jar } from '@/lib/types';
 import Toast from './Toast';
+import { methodIcon, Payment, paymentLabel } from '@/lib/payment';
 
 interface Parsed {
   type: 'income' | 'expense';
@@ -13,6 +14,7 @@ interface Parsed {
   counterparty: string | null;
   date: string;
   confidence: number;
+  payment: Payment | null;
 }
 
 /**
@@ -46,7 +48,9 @@ export default function QuickAdd({ jars, currency, onSaved }: { jars: Jar[]; cur
       setToast(
         res.status === 'saved'
           ? { message: `✅ Saved ${fmt(res.transaction.amount, currency)}`, kind: 'ok' }
-          : { message: '📝 Not sure about this one — it is waiting in Drafts', kind: 'warn' },
+          : res.status === 'draft'
+            ? { message: bank || res.draft?.origin === 'bank' ? '🏦 Bank message read — confirm it in Drafts' : '📝 Not sure about this one — it is waiting in Drafts', kind: 'warn' }
+            : { message: `ℹ️ ${res.message}`, kind: 'warn' },
       );
       setText('');
       onSaved();
@@ -72,7 +76,7 @@ export default function QuickAdd({ jars, currency, onSaved }: { jars: Jar[]; cur
         <input
           autoFocus
           enterKeyHint="done"
-          placeholder='uber 85 · lunch 150 yesterday · got 5000 from Ahmed'
+          placeholder='uber 85 · lunch 150 visa · got 5000 from Ahmed'
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
@@ -84,7 +88,8 @@ export default function QuickAdd({ jars, currency, onSaved }: { jars: Jar[]; cur
               <>
                 {preview.type === 'income' ? '⬇️ Income' : '⬆️ Expense'} <b>{fmt(preview.amount, currency)}</b>
                 {preview.type === 'expense' && <> · {jar ? `${jar.icon} ${jar.name}` : '❓ jar'}</>}
-                {preview.counterparty && <> · {preview.counterparty}</>} · {preview.date}
+                {preview.counterparty && <> · {preview.counterparty}</>}
+                {preview.payment && <> · {methodIcon(preview.payment)} {paymentLabel(preview.payment)}</>} · {preview.date}
               </>
             ) : (
               'Add an amount, e.g. "uber 85"'

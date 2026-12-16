@@ -9,6 +9,7 @@ import { GoalsService } from '../goals/goals.service';
 import { CounterpartiesService } from '../counterparties/counterparties.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { monthOf, monthRange, shiftMonth } from '../common/dates';
+import { KnownCard, PaymentInfo, paymentGroup, paymentLabel } from '../domain/payment';
 
 const money = (minor: number) => (minor / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const MONTHLY_FACTOR = { weekly: 52 / 12, monthly: 1, yearly: 1 / 12 } as const;
@@ -107,6 +108,42 @@ export class InsightsService {
         count: r.count,
       }))
       .sort((a, b) => b.total - a.total);
+  }
+
+  /** How you pay: Visa vs Mastercard vs cash vs InstaPay vs wallets, for a month's expenses. */
+  async spendingByPaymentMethod(userId: string, month: string) {
+    const { start, end } = monthRange(month);
+    const [rows, user] = await Promise.all([
+      this.txs.aggregate<{ _id: PaymentInfo | null; total: number; count: number }>([
+        { $match: { user: new Types.ObjectId(userId), deletedAt: null, type: 'expense', date: { $gte: start, $lt: end } } },
+        {
+          $group: {
+            _id: {
+              method: { $ifNull: ['$payment.method', null] },
+              network: { $ifNull: ['$payment.network', null] },
+              cardKind: { $ifNull: ['$payment.cardKind', null] },
+              wallet: { $ifNull: ['$payment.wallet', null] },
+            },
+            total: { $sum: '$amount' },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
+      this.users.findById(userId, { cards: 1 }).lean(),
+    ]);
+    const cards = (user?.cards ?? []) as KnownCard[];
+    const groups = new Map<string, { key: string; label: string; total: number; count: number }>();
+    for (const r of rows) {
+      const p = { method: null, network: null, cardKind: null, last4: null, channel: null, bank: null, wallet: null, ...(r._id ?? {}) } as PaymentInfo;
+      const key = paymentGroup(p);
+      const g = groups.get(key) ?? { key, label: paymentLabel(p, cards), total: 0, count: 0 };
+      g.total += r.total;
+      g.count += r.count;
+      groups.set(key, g);
+    }
+    const list = [...groups.values()].sort((a, b) => b.total - a.total);
+    const total = list.reduce((s, g) => s + g.total, 0);
+    return list.map((g) => ({ ...g, sharePct: total ? Math.round((g.total / total) * 100) : 0 }));
   }
 
   /** The monthly summary: overspending per jar, subscription costs, goal pace and income trend. */

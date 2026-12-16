@@ -23,6 +23,7 @@ import { GoalsModule } from './goals/goals.module';
 import { InsightsModule } from './insights/insights.module';
 import { RemindersModule } from './reminders/reminders.module';
 import { TelegramModule } from './telegram/telegram.module';
+import { PaymentsModule } from './payments/payments.module';
 
 @Controller()
 class AppController {
@@ -73,6 +74,7 @@ class AppController {
     InsightsModule,
     RemindersModule,
     TelegramModule,
+    PaymentsModule,
   ],
   controllers: [AppController],
   providers: [

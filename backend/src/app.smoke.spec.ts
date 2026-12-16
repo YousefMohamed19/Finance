@@ -38,6 +38,12 @@ describe('App wiring', () => {
     expect(res.status).toBe(400);
   });
 
+  it('requires the personal token to forward bank SMS', async () => {
+    await request(app.getHttpServer()).post('/api/sms/ingest').send({ text: 'Card charged EGP 50' }).expect(401);
+    await request(app.getHttpServer()).post('/api/sms/ingest?token=nope').send({ text: 'Card charged EGP 50' }).expect(401);
+    await request(app.getHttpServer()).get('/api/payment-cards').expect(401);
+  });
+
   it('rejects Telegram webhook calls without the secret', async () => {
     await request(app.getHttpServer()).post('/api/telegram/webhook/wrong').send({}).expect(403);
   });

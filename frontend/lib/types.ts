@@ -1,3 +1,5 @@
+import type { Payment } from './payment';
+
 export interface Jar {
   _id: string;
   key: string;
@@ -39,6 +41,7 @@ export interface Tx {
   splits?: { jar: string; amount: number }[];
   counterparty?: { _id: string; name: string; kind: string } | null;
   note?: string;
+  payment?: Payment | null;
   origin: string;
   deletedAt: string | null;
 }
@@ -54,4 +57,9 @@ export interface Draft {
   confidence: number;
   reasons: string[];
   origin: string;
+  payment?: Payment | null;
+  /** Not EGP means the bank reported a foreign amount: the EGP amount must be entered before confirming. */
+  currency?: string;
+  balance?: number;
+  internalMove?: 'atm_withdrawal' | 'card_bill_payment' | 'own_transfer' | null;
 }

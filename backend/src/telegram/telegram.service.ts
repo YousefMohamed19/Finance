@@ -7,6 +7,7 @@ import { TelegramApi } from '../notifications/telegram.api';
 import { EntriesService } from '../entries/entries.service';
 import { JarsService } from '../jars/jars.service';
 import { blindIndex } from '../common/crypto';
+import { KnownCard, PaymentInfo, paymentLabel } from '../domain/payment';
 
 interface TgUpdate {
   update_id: number;
@@ -25,7 +26,9 @@ const HELP = [
   '',
   'Commands:',
   '/balance – jar balances',
-  '/bank <message> – paste a bank SMS (saved as a draft)',
+  '/bank <message> – paste a bank SMS (saved as a draft). Pasting it without /bank works too.',
+  '',
+  'Add how you paid: "uber 85 cash", "lunch 150 visa", "rent 6000 instapay".',
   '/drafts – entries waiting for confirmation',
 ].join('\n');
 
@@ -112,16 +115,35 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
       const t = result.transaction as any;
       const where = t.type === 'income' ? 'split across your jars' : `from ${(await this.jars.findOne(userId, String(t.jar))).name}`;
       const who = t.counterparty?.name ? ` (${t.counterparty.name})` : '';
-      await this.api.sendMessage(chatId, `✅ ${t.type === 'income' ? 'Income' : 'Expense'} ${money(t.amount)}${who} ${where}.`);
-    } else {
+      const how = t.payment ? ` · ${paymentLabel(t.payment, user.cards as KnownCard[])}` : '';
+      await this.api.sendMessage(chatId, `✅ ${t.type === 'income' ? 'Income' : 'Expense'} ${money(t.amount)}${who} ${where}${how}.`);
+    } else if (result.status === 'draft') {
       await this.sendDraft(chatId, result.draft);
+    } else {
+      await this.api.sendMessage(chatId, `ℹ️ ${result.message}`);
+    }
+  }
+
+  /** Pushes a draft (e.g. from an automatically forwarded bank SMS) to the linked chat, with jar buttons. */
+  async notifyDraft(userId: string, draft: any) {
+    if (!this.api.enabled) return;
+    const user = await this.users.findById(userId);
+    if (!user?.telegramChatId) return;
+    try {
+      await this.sendDraft(user.telegramChatId, draft);
+    } catch (e) {
+      this.logger.warn(`Could not send draft to Telegram: ${(e as Error).message}`);
     }
   }
 
   private async sendDraft(chatId: string, d: any) {
     const jars = await this.jars.findAll(String(d.user));
+    const user = await this.users.findById(d.user, { cards: 1 }).lean();
+    const how = d.payment ? `\n💳 ${paymentLabel(d.payment as PaymentInfo, (user?.cards ?? []) as KnownCard[])}` : '';
+    const currency = d.currency && d.currency !== 'EGP' ? ` ${d.currency} (enter the EGP amount in the app)` : '';
+    const note = d.internalMove ? `\n⚠️ ${d.reasons?.[d.reasons.length - 1] ?? ''}` : '';
     const summary = d.amount
-      ? `${d.type === 'income' ? 'Income' : 'Expense'} ${money(d.amount)}${d.counterparty ? ` – ${d.counterparty}` : ''} on ${d.date}`
+      ? `${d.type === 'income' ? 'Income' : 'Expense'} ${money(d.amount)}${currency}${d.counterparty ? ` – ${d.counterparty}` : ''} on ${d.date}${how}${note}`
       : `"${d.raw}"`;
     const keyboard: { text: string; callback_data: string }[][] = [];
     if (d.amount && d.type === 'expense') {

@@ -34,3 +34,4 @@ export * from './draft-entry.schema';
 export * from './audit-log.schema';
 export * from './notification.schema';
 export * from './monthly-report.schema';
+export * from './payment.schema';

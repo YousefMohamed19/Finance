@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import { useApi } from '@/lib/useApi';
 import { useSession } from '@/components/AppShell';
 import Toast from '@/components/Toast';
+import BankSmsSettings from '@/components/BankSmsSettings';
 
 interface AuditRow {
   _id: string;
@@ -64,6 +65,8 @@ export default function SettingsPage() {
         </label>
         <button className="primary">Save</button>
       </form>
+
+      <BankSmsSettings currency={me.currency} />
 
       <section className="card stack">
         <h3>📲 Telegram bot {me.telegramLinked && <span className="tag">linked</span>}</h3>

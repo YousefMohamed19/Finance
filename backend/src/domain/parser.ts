@@ -10,6 +10,18 @@
  * and the next "uber 60" is saved with full confidence.
  */
 
+import {
+  analyzeBankMessage,
+  applyKnownCards,
+  detectPayment,
+  hasPayment,
+  InternalMove,
+  KnownCard,
+  PaymentInfo,
+  paymentLabel,
+  SkipReason,
+} from './payment';
+
 export type EntryType = 'income' | 'expense';
 
 export interface KnownCounterparty {
@@ -26,6 +38,14 @@ export interface ParseContext {
   now: Date;
   jars: JarRef[];
   counterparties: KnownCounterparty[];
+  /** Saved cards, so an SMS that only says "ending 4421" still shows "Visa credit". */
+  cards?: KnownCard[];
+}
+
+export interface ParseOptions {
+  bankMessage?: boolean;
+  /** SMS sender ID (e.g. "CIB", "NBE"), when the message was forwarded automatically. */
+  sender?: string;
 }
 
 export interface ParsedEntry {
@@ -37,6 +57,16 @@ export interface ParsedEntry {
   note: string;
   confidence: number; // 0..1
   reasons: string[];
+  /** How it was paid: card (Visa/Mastercard/Meeza, last 4 digits), cash, ATM, InstaPay, wallet, transfer. */
+  payment: PaymentInfo | null;
+  /** Currency of `amount`. Anything other than EGP needs the EGP amount filled in before confirming. */
+  currency: string;
+  /** Balance / available limit reported by the bank after this transaction (minor units). */
+  balance: number | null;
+  /** Set when a bank message is not a transaction at all (OTP, declined): it is never saved. */
+  skip: SkipReason | null;
+  /** ATM withdrawal, credit-card bill payment, transfer between own accounts: money moving, not spent. */
+  internalMove: InternalMove | null;
 }
 
 /** Entries at or above this confidence are saved directly; anything below goes to the drafts inbox. */
@@ -91,7 +121,8 @@ const STOP_WORDS = new Set([
   'اشتريت', 'today', 'yesterday', 'your', 'card', 'account', 'was', 'has', 'been', 'is', 'with', 'by',
   'transaction', 'amount', 'ending', 'balance', 'available', 'avl', 'bal', 'dear', 'customer', 'via', 'pos',
   'charged', 'debited', 'credited', 'purchase', 'withdrawn', 'deposit', 'deposited', 'me', 'you', 'رصيد',
-  'عميلنا', 'العزيز', 'بطاقة', 'حساب', 'تم', 'مبلغ',
+  'عميلنا', 'العزيز', 'بطاقة', 'حساب', 'تم', 'مبلغ', 'رقم', 'بتاريخ', 'عبر', 'بطاقتك', 'حسابك', 'الى', 'إلى',
+  'thank', 'thanks', 'regards', 'used', 'have', 'transfer', 'transferred', 'تحويل', 'شكرا', 'استلام', 'خصم', 'سحب',
 ]);
 
 const WEEKDAYS: Record<string, number> = {
@@ -221,11 +252,17 @@ function findCounterparty(text: string, type: EntryType): string | null {
   const phrase =
     type === 'income'
       ? /(?:from|by|من)\s+(.+)$/iu.exec(text)
-      : /(?:\bat\b|\bto\b|عند|لدى|في)\s+(.+?)(?:\s+(?:on|for)\s|$)/iu.exec(text);
+      : /(?:\bat\b|\bto\b|عند|لدى|في|الى|إلى|لصالح)\s+(.+?)(?:\s+(?:on|for|بتاريخ|يوم)\s|[.]\s|$)/iu.exec(text);
   const source = phrase ? phrase[1] : text;
   const words = cleanWords(source).filter((w) => !INCOME_WORDS.includes(w.toLowerCase()) && !/^\d/.test(w));
   if (words.length === 0) return null;
-  return titleCase(words.slice(0, 4).join(' '));
+  // Card merchants look like "UBER *TRIP" or "NETFLIX.COM": keep the brand.
+  const name = titleCase(words.slice(0, 4).join(' '))
+    .replace(/\s*\*.*$/, '')
+    .replace(/\.(?:com|net|eg|com\.eg)$/i, '')
+    .replace(/[.\-_*]+$/, '')
+    .trim();
+  return name || null;
 }
 
 function matchKnownCounterparty(text: string, known: KnownCounterparty[]): KnownCounterparty | null {
@@ -241,10 +278,15 @@ function guessJarByKeyword(text: string): string | null {
   return null;
 }
 
-export function parseEntry(input: string, ctx: ParseContext, opts: { bankMessage?: boolean } = {}): ParsedEntry {
+export function parseEntry(input: string, ctx: ParseContext, opts: ParseOptions = {}): ParsedEntry {
   const reasons: string[] = [];
   const original = input.trim();
-  let text = normalizeDigits(original).replace(/\s+/g, ' ').toLowerCase();
+  const bank = opts.bankMessage ? analyzeBankMessage(original, { sender: opts.sender }) : null;
+  const detected = bank ? null : detectPayment(normalizeDigits(original));
+  const rawPayment = bank?.payment ?? detected!.payment;
+  const payment = hasPayment(rawPayment) ? applyKnownCards(rawPayment, ctx.cards ?? []) : null;
+
+  let text = normalizeDigits(bank ? bank.rest : hasPayment(rawPayment) ? detected!.rest : original).replace(/\s+/g, ' ').toLowerCase();
 
   const tag = findJarTag(text, ctx.jars);
   text = tag.rest;
@@ -252,35 +294,50 @@ export function parseEntry(input: string, ctx: ParseContext, opts: { bankMessage
   const date = extractDate(text, ctx.now);
   text = date.rest;
 
-  // Card/account numbers are never the amount.
-  text = text.replace(/(?:ending|ending with|no\.?|number|card|acct|account|رقم|المنتهية ب?)\s*[x*#]*\d+/giu, ' ');
-  text = text.replace(/[x*]{2,}\d+/giu, ' ');
+  let amountValue: number | null;
+  if (bank) {
+    amountValue = bank.amount;
+  } else {
+    // Card/account numbers are never the amount.
+    text = text.replace(/(?:ending|ending with|no\.?|number|card|acct|account|رقم|المنتهية ب?)\s*[x*#]*\d+/giu, ' ');
+    text = text.replace(/[x*]{2,}\d+/giu, ' ');
 
-  // A number written next to a currency is the strongest amount signal.
-  const currency = '(?:egp|e\\.g\\.p|l\\.e\\.?|le|جنيه|ج\\.م)';
-  const nearCurrency = new RegExp(
-    `(?<![\\p{L}])${currency}\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)|(\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*${currency}(?=\\s|$)`,
-    'iu',
-  ).exec(text);
-  if (nearCurrency) text = `${(nearCurrency[1] ?? nearCurrency[2])} ${removeSpan(text, nearCurrency)}`;
+    // A number written next to a currency is the strongest amount signal.
+    const currency = '(?:egp|e\\.g\\.p|l\\.e\\.?|le|جنيه|ج\\.م)';
+    const nearCurrency = new RegExp(
+      `(?<![\\p{L}])${currency}\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)|(\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*${currency}(?=\\s|$)`,
+      'iu',
+    ).exec(text);
+    if (nearCurrency) text = `${(nearCurrency[1] ?? nearCurrency[2])} ${removeSpan(text, nearCurrency)}`;
 
-  // Drop currency markers so "EGP 250" and "250 LE" both work.
-  text = text.replace(/(?<![\p{L}])(?:egp|e\.g\.p|l\.e\.?|le|جنيه|ج\.م)(?=\s|\d|$)/giu, ' ');
-  const amount = extractAmount(text);
-  text = amount.rest.replace(/\s+/g, ' ').trim();
+    // Drop currency markers so "EGP 250" and "250 LE" both work.
+    text = text.replace(/(?<![\p{L}])(?:egp|e\.g\.p|l\.e\.?|le|جنيه|ج\.م)(?=\s|\d|$)/giu, ' ');
+    const amount = extractAmount(text);
+    amountValue = amount.value;
+    text = amount.rest;
+  }
+  text = text.replace(/\s+/g, ' ').trim();
 
   const signedIncome = /^\s*\+/.test(original);
   const incomeHit = INCOME_WORDS.some((w) => hasWord(text, w));
   const expenseHit = EXPENSE_WORDS.some((w) => hasWord(text, w));
-  const type: EntryType = signedIncome || (incomeHit && !expenseHit) ? 'income' : 'expense';
+  const type: EntryType = bank?.direction
+    ? bank.direction === 'credit'
+      ? 'income'
+      : 'expense'
+    : signedIncome || (incomeHit && !expenseHit)
+      ? 'income'
+      : 'expense';
 
   const known = matchKnownCounterparty(text, ctx.counterparties);
-  const counterparty = known ? known.name : findCounterparty(text, type);
+  let counterparty = known ? known.name : findCounterparty(text, type);
+  if (bank?.internalMove === 'atm_withdrawal') counterparty = 'ATM';
+  if (!counterparty && payment?.method === 'wallet' && payment.wallet && type === 'income') counterparty = payment.wallet;
 
   let jarKey: string | null = null;
   let confidence = 0;
 
-  if (amount.value === null) {
+  if (amountValue === null) {
     reasons.push('No amount found');
   } else if (type === 'income') {
     // Income is auto-split across all jars, so no jar is needed.
@@ -302,20 +359,38 @@ export function parseEntry(input: string, ctx: ParseContext, opts: { bankMessage
 
   if (type === 'income' && tag.value) jarKey = tag.value;
 
-  if (opts.bankMessage) {
+  if (payment) reasons.push(`Paid with ${paymentLabel(payment, ctx.cards)}`);
+
+  if (bank) {
     // Bank messages are always confirmed by the user before they are saved.
     confidence = Math.min(confidence, AUTO_SAVE_CONFIDENCE - 0.01);
     reasons.push('Imported from a bank message');
+    if (bank.currency !== 'EGP') {
+      confidence = Math.min(confidence, 0.3);
+      reasons.push(`Amount is in ${bank.currency}: enter what it cost in EGP (check your statement) before confirming`);
+    }
+    if (bank.internalMove === 'atm_withdrawal') {
+      reasons.push('Cash withdrawal: the money moved from your bank to your pocket, it is not spent yet. Discard this and log what you buy with the cash, or confirm it to count it all now.');
+    } else if (bank.internalMove === 'card_bill_payment') {
+      reasons.push('Credit card bill payment: the purchases were already logged one by one, so you can usually discard this.');
+    } else if (bank.internalMove === 'own_transfer') {
+      reasons.push('Transfer between your own accounts: usually not income or spending, you can discard it.');
+    }
   }
 
   return {
     type,
-    amount: amount.value,
+    amount: amountValue,
     jarKey,
     counterparty,
     date: toIsoDate(date.value ?? ctx.now),
     note: original,
     confidence: Math.round(confidence * 100) / 100,
     reasons,
+    payment,
+    currency: bank?.currency ?? 'EGP',
+    balance: bank?.balance ?? null,
+    skip: bank?.skip ?? null,
+    internalMove: bank?.internalMove ?? null,
   };
 }

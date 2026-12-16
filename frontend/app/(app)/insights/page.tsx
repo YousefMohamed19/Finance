@@ -26,6 +26,14 @@ interface Summary {
   lines: string[];
 }
 
+interface ByPayment {
+  key: string;
+  label: string;
+  total: number;
+  count: number;
+  sharePct: number;
+}
+
 const COLORS = ['#0f766e', '#2563eb', '#d97706', '#7c3aed', '#db2777', '#059669', '#64748b', '#dc2626'];
 const TREND = { growing: '📈', shrinking: '📉', steady: '➖', new: '🆕', stopped: '⚠️' };
 
@@ -39,6 +47,7 @@ export default function InsightsPage() {
   const [month, setMonth] = useState(thisMonth());
   const income = useApi<{ months: string[]; sources: Source[] }>('/insights/income-by-source?months=12');
   const summary = useApi<Summary>(`/insights/monthly?month=${month}`);
+  const byPayment = useApi<ByPayment[]>(`/insights/spending-by-payment-method?month=${month}`);
   const major = (v: number) => Math.round(v / 100);
 
   const sources = income.data?.sources.slice(0, 7) ?? [];
@@ -121,6 +130,22 @@ export default function InsightsPage() {
                 <li key={s.id} className="row between small">
                   <span>{s.review ? '⚠️ ' : ''}{s.name} <span className="muted">({s.jar})</span></span>
                   <span>{fmt(s.monthlyCost, me.currency)}/mo · {fmt(s.yearlyCost, me.currency)}/yr</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {!!byPayment.data?.length && (
+          <>
+            <h4>How you paid</h4>
+            <ul className="plain">
+              {byPayment.data.map((p) => (
+                <li key={p.key} className="stack small" style={{ gap: 4 }}>
+                  <div className="row between">
+                    <span>{p.key === 'unknown' ? '❔ Not set' : p.label} <span className="muted">×{p.count}</span></span>
+                    <span>{fmt(p.total, me.currency)} <span className="muted">({p.sharePct}%)</span></span>
+                  </div>
+                  <div className="bar"><div style={{ width: `${p.sharePct}%` }} /></div>
                 </li>
               ))}
             </ul>
